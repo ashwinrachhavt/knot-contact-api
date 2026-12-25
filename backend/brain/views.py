@@ -1,5 +1,9 @@
+import os
+import secrets
+
 from django.db.models import Q
 from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
@@ -10,6 +14,7 @@ from .models import (
     LogEntry,
     NewsletterItem,
     NewsletterRule,
+    NewsletterSyncRun,
     Source,
     WikiPage,
     WikiRevision,
@@ -142,6 +147,31 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         serializer = WikiRevisionSerializer(revisions, many=True)
         return Response(serializer.data)
 
+    @action(detail=True, methods=["post"], url_path="merge")
+    def merge(self, request, pk=None):
+        keep = self.get_object()
+        duplicate_id = request.data.get("duplicate_id")
+        if duplicate_id in (None, ""):
+            return Response(
+                {"detail": "duplicate_id is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            duplicate_id = int(duplicate_id)
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "duplicate_id must be an integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        duplicate = get_object_or_404(WikiPage, pk=duplicate_id)
+        try:
+            result = services.merge_pages(keep, duplicate)
+        except ValueError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
+            )
+        return Response(result)
+
 
 class LogEntryViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = LogEntry.objects.all()
@@ -171,6 +201,18 @@ class NewsletterViewSet(
         if status_param:
             queryset = queryset.filter(status=status_param)
         return queryset
+
+    def _sync_token(self) -> str:
+        return os.environ.get("NEWSLETTER_SYNC_TOKEN", "").strip()
+
+    def _request_sync_token(self, request) -> str:
+        header = request.headers.get("X-Sync-Token", "")
+        if header:
+            return header.strip()
+        authorization = request.headers.get("Authorization", "")
+        if authorization.lower().startswith("bearer "):
+            return authorization[7:].strip()
+        return ""
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -234,6 +276,58 @@ class NewsletterViewSet(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
         return Response(summary)
+
+    @action(detail=False, methods=["get", "post"], url_path="sync")
+    def sync(self, request):
+        if request.method == "GET":
+            last_run = (
+                NewsletterSyncRun.objects.select_related("digest_page")
+                .order_by("-ran_at", "-id")
+                .first()
+            )
+            return Response(
+                {
+                    "token_configured": bool(self._sync_token()),
+                    "last_sync": (
+                        newsletters.serialize_sync_run(last_run)
+                        if last_run is not None
+                        else None
+                    ),
+                }
+            )
+
+        configured_token = self._sync_token()
+        if not configured_token:
+            return Response(
+                {
+                    "detail": "NEWSLETTER_SYNC_TOKEN is not set on the backend, so the daily sync endpoint is disabled."
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        provided_token = self._request_sync_token(request)
+        if not provided_token or not secrets.compare_digest(
+            provided_token, configured_token
+        ):
+            return Response(
+                {"detail": "Invalid or missing sync token."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        query = request.data.get("query") or None
+        try:
+            max_results = int(request.data.get("max_results") or 10)
+        except (TypeError, ValueError):
+            max_results = 10
+        max_results = max(1, min(max_results, 50))
+        try:
+            result = newsletters.run_daily_newsletter_sync(
+                query=query, max_results=max_results, trigger="endpoint"
+            )
+        except ComposioError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+        return Response(result)
 
 
 class NewsletterRuleViewSet(viewsets.ModelViewSet):

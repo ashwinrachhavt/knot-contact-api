@@ -155,6 +155,29 @@ export type LintFinding = {
   page_title: string | null;
   message: string;
   suggested_fix: string;
+  claims?: Array<{
+    claim_id: number;
+    text: string;
+    source_id: number;
+    source_slug: string;
+    page_id: number;
+    page_title: string;
+  }>;
+  keep_page_id?: number;
+  keep_page_title?: string;
+  duplicate_page_id?: number;
+  duplicate_page_title?: string;
+};
+
+export type MergeResult = {
+  keep: BrainPageRef;
+  duplicate: { id: number; slug: string; title: string };
+  moved_claims: number;
+  deduped_claims: number;
+  rewritten_links: number;
+  tags: string[];
+  aliases: string[];
+  revision_id: number;
 };
 
 export type LintResult = {
@@ -204,6 +227,23 @@ export type NewsletterRule = {
   updated_at: string;
 };
 
+export type NewsletterSyncRun = {
+  id: number;
+  ran_at: string;
+  trigger: string;
+  fetched: number;
+  created: number;
+  recorded: number;
+  rule_recorded: number;
+  rule_dismissed: number;
+  digest: { id: number; slug: string; title: string } | null;
+};
+
+export type NewsletterSyncStatus = {
+  token_configured: boolean;
+  last_sync: NewsletterSyncRun | null;
+};
+
 export type ComposioStatus = {
   configured: boolean;
   api_key_set: boolean;
@@ -225,6 +265,8 @@ export const BrainApi = {
     api
       .get<PaginatedResponse<BrainSource>>("/brain/sources/")
       .then((response) => response.data.results),
+  source: (id: number) =>
+    api.get<BrainSource>(`/brain/sources/${id}/`).then((response) => response.data),
   ingest: (body: {
     title: string;
     text: string;
@@ -250,6 +292,10 @@ export const BrainApi = {
     body: Partial<Pick<BrainPage, "title" | "folder" | "summary" | "body" | "tags" | "aliases">>,
   ) => api.patch<BrainPage>(`/brain/pages/${id}/`, body).then((response) => response.data),
   removePage: (id: number) => api.delete(`/brain/pages/${id}/`).then((response) => response.data),
+  mergePage: (keepId: number, duplicateId: number) =>
+    api
+      .post<MergeResult>(`/brain/pages/${keepId}/merge/`, { duplicate_id: duplicateId })
+      .then((response) => response.data),
   history: (id: number) =>
     api.get<BrainRevision[]>(`/brain/pages/${id}/history/`).then((response) => response.data),
   ask: (question: string) =>
@@ -311,6 +357,10 @@ export const BrainApi = {
       .then((response) => response.data),
   removeNewsletterRule: (id: number) =>
     api.delete(`/brain/newsletter-rules/${id}/`).then((response) => response.data),
+  newsletterSyncStatus: () =>
+    api
+      .get<NewsletterSyncStatus>("/brain/newsletters/sync/")
+      .then((response) => response.data),
   composioStatus: () =>
     api
       .get<{ composio: ComposioStatus }>("/brain/integrations/")

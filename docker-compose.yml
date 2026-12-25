@@ -22,6 +22,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - COMPOSIO_API_KEY=${COMPOSIO_API_KEY:-}
       - COMPOSIO_USER_ID=${COMPOSIO_USER_ID:-default}
+      - NEWSLETTER_SYNC_TOKEN=${NEWSLETTER_SYNC_TOKEN:-}
     healthcheck:
       test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/api/contacts/\")'"]
       interval: 30s
@@ -55,6 +56,28 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - app-network
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: >
+      sh -c "sleep 15 && while true; do python manage.py sync_newsletters || true; sleep 86400; done"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    environment:
+      - DJANGO_SETTINGS_MODULE=backend.settings
+      - PYTHONUNBUFFERED=1
+      - REDIS_URL=redis://redis:6379/0
+      - COMPOSIO_API_KEY=${COMPOSIO_API_KEY:-}
+      - COMPOSIO_USER_ID=${COMPOSIO_USER_ID:-default}
     networks:
       - app-network
 

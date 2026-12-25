@@ -22,7 +22,11 @@ const STATUS_FILTERS: Array<{ id: string; label: string }> = [
   { id: "dismissed", label: "Dismissed" },
 ];
 
-export function NewsletterPanel() {
+interface NewsletterPanelProps {
+  onOpenPage: (pageId: number) => void;
+}
+
+export function NewsletterPanel({ onOpenPage }: NewsletterPanelProps) {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState("");
   const [query, setQuery] = useState(DEFAULT_QUERY);
@@ -35,6 +39,10 @@ export function NewsletterPanel() {
   const composioQuery = useQuery({
     queryKey: ["brain", "composio"],
     queryFn: () => BrainApi.composioStatus(),
+  });
+  const syncQuery = useQuery({
+    queryKey: ["brain", "newsletter-sync"],
+    queryFn: () => BrainApi.newsletterSyncStatus(),
   });
   const newslettersQuery = useQuery({
     queryKey: ["brain", "newsletters", statusFilter],
@@ -102,9 +110,58 @@ export function NewsletterPanel() {
   });
 
   const composio = composioQuery.data;
+  const lastSync = syncQuery.data?.last_sync ?? null;
+  const digest = lastSync?.digest ?? null;
 
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Daily sync</CardTitle>
+          <CardDescription>
+            Runs the Composio fetch once a day, records matching issues, and writes a dated digest
+            page linking every newly recorded newsletter with its key points.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="space-y-1">
+            {syncQuery.isLoading && (
+              <p className="text-muted-foreground">Checking sync status…</p>
+            )}
+            {syncQuery.isError && (
+              <p className="text-destructive">Unable to load sync status.</p>
+            )}
+            {syncQuery.data && !lastSync && (
+              <p className="text-muted-foreground">No daily sync has run yet.</p>
+            )}
+            {lastSync && (
+              <p>
+                Last sync: <span className="font-medium">{formatDate(lastSync.ran_at)}</span> ·{" "}
+                {lastSync.fetched} fetched · {lastSync.recorded} recorded ·{" "}
+                {lastSync.rule_dismissed} dismissed by rules
+              </p>
+            )}
+            {syncQuery.data && !syncQuery.data.token_configured && (
+              <p className="text-xs text-muted-foreground">
+                Set <code>NEWSLETTER_SYNC_TOKEN</code> on the backend and schedule{" "}
+                <code>POST /api/brain/newsletters/sync/</code> or the{" "}
+                <code>sync_newsletters</code> management command once a day.
+              </p>
+            )}
+          </div>
+          {digest && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => onOpenPage(digest.id)}
+            >
+              Open {digest.title}
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>Composio → Gmail newsletters</CardTitle>

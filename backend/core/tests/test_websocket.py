@@ -3,10 +3,8 @@
 import pytest
 from channels.testing import WebsocketCommunicator
 from channels.layers import get_channel_layer
-from asgiref.sync import async_to_sync
 
 from backend.asgi import application
-from core.models import Contact
 
 
 @pytest.mark.asyncio

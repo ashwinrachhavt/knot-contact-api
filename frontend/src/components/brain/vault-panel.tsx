@@ -10,6 +10,7 @@ import {
   type BrainPage,
 } from "@/lib/api/brain";
 import { errorDetail, formatDate, splitList } from "@/components/brain/helpers";
+import type { SourceReaderTarget } from "@/components/brain/source-reader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,9 +20,10 @@ import { Textarea } from "@/components/ui/textarea";
 interface VaultPanelProps {
   selectedPageId?: number;
   onSelectPage: (pageId: number | undefined) => void;
+  onOpenSource: (target: SourceReaderTarget) => void;
 }
 
-export function VaultPanel({ selectedPageId, onSelectPage }: VaultPanelProps) {
+export function VaultPanel({ selectedPageId, onSelectPage, onOpenSource }: VaultPanelProps) {
   const [search, setSearch] = useState("");
 
   const indexQuery = useQuery({
@@ -115,6 +117,7 @@ export function VaultPanel({ selectedPageId, onSelectPage }: VaultPanelProps) {
               key={`${pageQuery.data.id}-${pageQuery.data.updated_at}`}
               page={pageQuery.data}
               onSelectPage={onSelectPage}
+              onOpenSource={onOpenSource}
             />
           ) : (
             <Card>
@@ -208,6 +211,13 @@ function StatCard({ label, value }: { label: string; value: number }) {
   );
 }
 
+function formatRevisionReason(reason: string): string {
+  if (reason.startsWith("merged:")) {
+    return `Merged from ${reason.slice("merged:".length)}`;
+  }
+  return reason.replaceAll("_", " ");
+}
+
 function GraphView({
   graph,
   onSelectPage,
@@ -297,9 +307,11 @@ function GraphView({
 function PageDetail({
   page,
   onSelectPage,
+  onOpenSource,
 }: {
   page: BrainPage;
   onSelectPage: (pageId: number | undefined) => void;
+  onOpenSource: (target: SourceReaderTarget) => void;
 }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -398,6 +410,19 @@ function PageDetail({
           </div>
         )}
 
+        {page.aliases.length > 0 && (
+          <div>
+            <p className="text-xs uppercase text-muted-foreground">Aliases</p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {page.aliases.map((alias) => (
+                <span key={alias} className="rounded-full bg-secondary px-2 py-0.5 text-xs">
+                  {alias}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {editing ? (
           <form
             className="space-y-3"
@@ -478,10 +503,27 @@ function PageDetail({
           {page.claims.map((claim) => (
             <div key={claim.id} className="rounded-lg border p-3">
               <p>{claim.text}</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                source: raw/{claim.source.slug}
-                {claim.status === "contested" ? " · contested" : ""}
-              </p>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  source: raw/{claim.source.slug}
+                  {claim.status === "contested" ? " · contested" : ""}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    onOpenSource({
+                      sourceId: claim.source.id,
+                      highlight: claim.text,
+                      pageId: page.id,
+                      pageTitle: page.title,
+                    })
+                  }
+                >
+                  Read source
+                </Button>
+              </div>
             </div>
           ))}
         </div>
@@ -541,7 +583,7 @@ function PageDetail({
               <div key={revision.id} className="rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium capitalize">
-                    {revision.edited_reason.replaceAll("_", " ")}
+                    {formatRevisionReason(revision.edited_reason)}
                   </span>
                   <time className="text-xs text-muted-foreground">
                     {formatDate(revision.edited_at)}

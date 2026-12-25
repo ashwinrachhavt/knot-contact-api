@@ -5,6 +5,7 @@ from .models import (
     LogEntry,
     NewsletterItem,
     NewsletterRule,
+    NewsletterSyncRun,
     Source,
     WikiLink,
     WikiPage,
@@ -61,3 +62,9 @@ class NewsletterRuleAdmin(admin.ModelAdmin):
     list_display = ("kind", "pattern", "action", "enabled")
     list_filter = ("kind", "action", "enabled")
     search_fields = ("pattern",)
+
+
+@admin.register(NewsletterSyncRun)
+class NewsletterSyncRunAdmin(admin.ModelAdmin):
+    list_display = ("ran_at", "trigger", "fetched", "recorded", "digest_page")
+    list_filter = ("trigger",)

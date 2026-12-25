@@ -76,6 +76,9 @@ ViewSets, immutable version history, Channels broadcasts, React Query + WebSocke
   pages by folder (entities / concepts / comparisons) with revisions, backlinks and graph data.
 - **Obsidian export** (`GET /api/brain/export/`) — zip of plain markdown with YAML properties and
   `[[wikilinks]]`.
+- **Source reader** — citations in Ask, Lint (contested claims include their citations) and each
+  page claim open the raw source panel with its title, URL, capture date and the cited sentence
+  highlighted, plus a one-tap backlink to the claim's page.
 - **Newsletter inbox** (`/api/brain/newsletters/`) — capture newsletters from Gmail through
   Composio (`POST /api/brain/newsletters/fetch/`, REST v3.1 `tools/execute/GMAIL_FETCH_EMAILS`),
   then record each good issue into the wiki (`POST /api/brain/newsletters/{id}/record/`) or dismiss
@@ -83,6 +86,13 @@ ViewSets, immutable version history, Channels broadcasts, React Query + WebSocke
 - **Curation rules** (`/api/brain/newsletter-rules/`) — per-sender and keyword rules with a
   `record` or `dismiss` action, applied automatically to newsletter candidates right after a
   Composio fetch (sender rules take precedence over keyword rules; the oldest match wins).
+- **Scheduled daily sync** — `python manage.py sync_newsletters` (also run once a day by the
+  `scheduler` service in `docker-compose.yml`) and the authenticated
+  `POST /api/brain/newsletters/sync/` endpoint (send `X-Sync-Token` or `Authorization: Bearer`
+  matching `NEWSLETTER_SYNC_TOKEN`) fetch newsletters, apply the rules, record matching issues,
+  and write a dated digest page (`concepts/newsletter-digest-YYYY-MM-DD.md`) linking each newly
+  recorded `raw/` newsletter with its key points. `GET /api/brain/newsletters/sync/` returns the
+  last run time and digest link shown at the top of the Newsletter inbox panel.
 - **Realtime** — `ws://<backend>/ws/brain/` broadcasts `brain.*` events to invalidate the UI.
 
 ### Composio setup
@@ -101,6 +111,21 @@ ViewSets, immutable version history, Channels broadcasts, React Query + WebSocke
 cd backend
 pytest brain/tests -v
 ```
+
+### Linting and pre-commit
+
+Ruff is configured in `pyproject.toml` (rules `E4`, `E7`, `E9`, `F`; migrations excluded).
+CI runs `ruff check .` in the `lint-backend` job before the backend tests.
+
+```bash
+pip install ruff pre-commit
+pre-commit install          # run the hooks on every commit
+pre-commit run --all-files  # run them once across the repo now
+ruff check .                # lint only
+```
+
+The pre-commit config runs Ruff (with `--fix`), Ruff format, and basic hygiene hooks
+(trailing whitespace, end-of-file fixer, YAML/JSON checks, merge-conflict and large-file checks).
 
 ## Docker Setup
 

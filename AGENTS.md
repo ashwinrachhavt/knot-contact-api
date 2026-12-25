@@ -783,6 +783,7 @@ This repo includes a lightweight **agentic workflow** to speed up development an
 * Configure `.env` (optional) for VITE URLs.
 * To simulate external updates: `POST /api/external-update/ {"id": <id>, ...}`; all connected UIs update instantly.
 * For production, place Nginx in front (optional); Daphne serves HTTP+WS.
+* Lint: `ruff check .` (config in `pyproject.toml`, migrations excluded); pre-commit hooks in `.pre-commit-config.yaml`; CI runs Ruff in the `lint-backend` job.
 
 ---
 
@@ -804,5 +805,6 @@ A separate Django app `brain` implements the LLM Wiki / Hermes second brain usin
 * Services (`brain/services.py`): deterministic `ingest_source`, `ask_question`, `run_lint`, `build_graph`, `build_index`, `build_vault_zip` (Obsidian markdown export).
 * Newsletters (`brain/newsletters.py`, `brain/composio_client.py`): Composio REST v3.1 `tools/execute/GMAIL_FETCH_EMAILS` with `x-api-key` from `COMPOSIO_API_KEY`; candidates are recorded into `raw/` + wiki via the ingest engine (`POST /api/brain/newsletters/{id}/record/`).
 * Curation rules (`NewsletterRule`, `/api/brain/newsletter-rules/`): sender and keyword rules (`record`/`dismiss`) applied to candidates automatically inside `sync_newsletters_from_composio` via `apply_rules` (sender rules before keyword rules, oldest first).
+* Daily sync (`NewsletterSyncRun`, `run_daily_newsletter_sync`, `brain/management/commands/sync_newsletters.py`, `GET`/`POST /api/brain/newsletters/sync/`): runs the Composio fetch with rules, writes the dated `Newsletter digest YYYY-MM-DD` page in `concepts/` linking every newly recorded `raw/` source with its key points, and records the run for the inbox status; the POST endpoint requires `NEWSLETTER_SYNC_TOKEN` via `X-Sync-Token` or a Bearer header.
 * Guardrails: raw sources stay immutable, lint proposes fixes without mutating pages, every action appends a `LogEntry`, and every mutation broadcasts a `brain.*` event.
 * Tests: `backend/brain/tests/test_brain_api.py` (Composio is mocked via `monkeypatch` on `composio_client.httpx.post`).

@@ -145,8 +145,10 @@ class LogEntry(models.Model):
         ("lint", "Lint"),
         ("page_updated", "Page updated"),
         ("page_deleted", "Page deleted"),
+        ("page_merged", "Page merged"),
         ("export", "Export"),
         ("newsletter_sync", "Newsletter sync"),
+        ("newsletter_daily_sync", "Newsletter daily sync"),
         ("newsletter_recorded", "Newsletter recorded"),
         ("newsletter_dismissed", "Newsletter dismissed"),
     ]
@@ -200,6 +202,38 @@ class NewsletterRule(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind}:{self.pattern} -> {self.action}"
+
+
+class NewsletterSyncRun(models.Model):
+    """One run of the daily newsletter sync (command or authenticated endpoint)."""
+
+    TRIGGER_CHOICES = [
+        ("command", "Management command"),
+        ("endpoint", "Sync endpoint"),
+    ]
+
+    ran_at = models.DateTimeField(default=timezone.now)
+    trigger = models.CharField(
+        max_length=20, choices=TRIGGER_CHOICES, default="command"
+    )
+    fetched = models.IntegerField(default=0)
+    created = models.IntegerField(default=0)
+    recorded = models.IntegerField(default=0)
+    rule_recorded = models.IntegerField(default=0)
+    rule_dismissed = models.IntegerField(default=0)
+    digest_page = models.ForeignKey(
+        WikiPage,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="newsletter_sync_runs",
+    )
+
+    class Meta:
+        ordering = ["-ran_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.ran_at.isoformat()} ({self.trigger})"
 
 
 class NewsletterItem(models.Model):

@@ -1,14 +1,27 @@
 """Newsletter inbox: capture newsletters and record the good ones into the wiki."""
 
+from django.utils import timezone
+
 from . import composio_client
-from .models import NewsletterItem, NewsletterRule, Source
+from .models import (
+    NewsletterItem,
+    NewsletterRule,
+    NewsletterSyncRun,
+    Source,
+    WikiPage,
+)
 from .services import (
     broadcast_brain,
+    find_existing_page,
     ingest_source,
     log_entry,
     normalize_tags,
+    page_path,
+    record_revision,
     serialize_source,
     source_path,
+    sync_body_links,
+    unique_slug,
 )
 
 
@@ -174,18 +187,16 @@ def apply_rules(item: NewsletterItem) -> str | None:
     return "dismissed"
 
 
-def sync_newsletters_from_composio(
-    *, query: str | None = None, max_results: int = 10, auto_record: bool = False
-) -> dict:
-    messages = composio_client.fetch_newsletters(
-        query=query, max_results=max_results
-    )
+def _apply_fetched_messages(
+    messages: list[dict], *, auto_record: bool = False
+) -> tuple[dict, list[NewsletterItem]]:
     created = 0
     skipped = 0
     recorded = 0
     rule_recorded = 0
     rule_dismissed = 0
     items: list[NewsletterItem] = []
+    recorded_items: list[NewsletterItem] = []
     for message in messages:
         item, was_created = upsert_newsletter(
             external_id=message.get("external_id"),
@@ -204,12 +215,14 @@ def sync_newsletters_from_composio(
         if outcome == "recorded":
             rule_recorded += 1
             recorded += 1
+            recorded_items.append(item)
         elif outcome == "dismissed":
             rule_dismissed += 1
         elif auto_record and item.status == NewsletterItem.STATUS_CANDIDATE:
             try:
                 record_newsletter(item, tags=["newsletter"])
                 recorded += 1
+                recorded_items.append(item)
             except ValueError:
                 pass
         items.append(item)
@@ -226,7 +239,7 @@ def sync_newsletters_from_composio(
         "brain.newsletters_fetched",
         {"created": created, "skipped": skipped, "recorded": recorded},
     )
-    return {
+    result = {
         "fetched": len(messages),
         "created": created,
         "skipped": skipped,
@@ -235,3 +248,137 @@ def sync_newsletters_from_composio(
         "rule_dismissed": rule_dismissed,
         "items": [serialize_newsletter(item) for item in items],
     }
+    return result, recorded_items
+
+
+def sync_newsletters_from_composio(
+    *, query: str | None = None, max_results: int = 10, auto_record: bool = False
+) -> dict:
+    messages = composio_client.fetch_newsletters(
+        query=query, max_results=max_results
+    )
+    result, _ = _apply_fetched_messages(messages, auto_record=auto_record)
+    return result
+
+
+def serialize_sync_run(run: NewsletterSyncRun) -> dict:
+    digest = None
+    if run.digest_page_id and run.digest_page:
+        digest = {
+            "id": run.digest_page.id,
+            "slug": run.digest_page.slug,
+            "title": run.digest_page.title,
+        }
+    return {
+        "id": run.id,
+        "ran_at": run.ran_at.isoformat(),
+        "trigger": run.trigger,
+        "fetched": run.fetched,
+        "created": run.created,
+        "recorded": run.recorded,
+        "rule_recorded": run.rule_recorded,
+        "rule_dismissed": run.rule_dismissed,
+        "digest": digest,
+    }
+
+
+def build_newsletter_digest(sources: list[Source], *, run_date=None) -> WikiPage:
+    """Create or append to the dated digest page for recorded newsletters."""
+    run_date = run_date or timezone.now().date()
+    date_label = run_date.isoformat()
+    title = f"Newsletter digest {date_label}"
+
+    page = find_existing_page(title)
+    created = page is None
+    if page is None:
+        page = WikiPage.objects.create(
+            slug=unique_slug(WikiPage, title),
+            title=title[:200],
+            folder="concepts",
+            summary=f"Recorded {len(sources)} newsletter(s) on {date_label}.",
+            body="## Recorded newsletters\n\n",
+            tags=["newsletter", "reference"],
+        )
+
+    existing_body = page.body or ""
+    new_blocks: list[str] = []
+    for source in sources:
+        marker = f"[[raw/{source.slug}]]"
+        if marker in existing_body or any(marker in block for block in new_blocks):
+            continue
+        block = [f"- {marker} — {source.title}"]
+        key_points = source.key_points or []
+        for point in key_points[:3]:
+            block.append(f"  - {point}")
+        if not key_points:
+            block.append("  - _No key points extracted._")
+        new_blocks.append("\n".join(block))
+
+    if created:
+        page.body = "## Recorded newsletters\n\n" + "\n".join(new_blocks) + "\n"
+    elif new_blocks:
+        page.body = existing_body.rstrip() + "\n" + "\n".join(new_blocks) + "\n"
+    if created or new_blocks:
+        page.save()
+        sync_body_links(page)
+        record_revision(
+            page, "created" if created else f"digest:{date_label}"
+        )
+    return page
+
+
+def run_daily_newsletter_sync(
+    *,
+    query: str | None = None,
+    max_results: int = 10,
+    trigger: str = "command",
+    run_date=None,
+) -> dict:
+    """Fetch newsletters, apply rules, write the dated digest, and record the run."""
+    messages = composio_client.fetch_newsletters(
+        query=query, max_results=max_results
+    )
+    result, recorded_items = _apply_fetched_messages(messages, auto_record=False)
+    recorded_sources = [
+        item.source
+        for item in recorded_items
+        if item.source_id and item.source is not None
+    ]
+    digest_page = None
+    if recorded_sources:
+        digest_page = build_newsletter_digest(
+            recorded_sources, run_date=run_date
+        )
+
+    valid_triggers = {choice[0] for choice in NewsletterSyncRun.TRIGGER_CHOICES}
+    run = NewsletterSyncRun.objects.create(
+        trigger=trigger if trigger in valid_triggers else "command",
+        fetched=result["fetched"],
+        created=result["created"],
+        recorded=result["recorded"],
+        rule_recorded=result["rule_recorded"],
+        rule_dismissed=result["rule_dismissed"],
+        digest_page=digest_page,
+    )
+    files = [page_path(digest_page)] if digest_page else []
+    log_entry(
+        "newsletter_daily_sync",
+        f"Daily sync: {result['recorded']} newsletter(s) recorded",
+        detail=(
+            f"Fetched {result['fetched']}, recorded {result['recorded']} "
+            f"({result['rule_recorded']} by rules), dismissed {result['rule_dismissed']} by rules."
+        ),
+        files=files,
+    )
+    broadcast_brain(
+        "brain.newsletter_daily_sync",
+        {
+            "recorded": result["recorded"],
+            "digest_slug": digest_page.slug if digest_page else None,
+        },
+    )
+    serialized_run = serialize_sync_run(run)
+    payload = dict(result)
+    payload["run"] = serialized_run
+    payload["digest"] = serialized_run["digest"]
+    return payload

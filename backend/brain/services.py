@@ -369,6 +369,142 @@ def sync_body_links(page: WikiPage) -> None:
             link.delete()
 
 
+@transaction.atomic
+def merge_pages(keep: WikiPage, duplicate: WikiPage) -> dict:
+    """Merge a duplicate page into the kept page.
+
+    Moves claims, links, aliases and tags to the kept page, rewrites incoming
+    links, deletes the duplicate, records a revision and logs the merge.
+    """
+    if keep.pk == duplicate.pk:
+        raise ValueError("A page cannot be merged into itself.")
+
+    moved_claims = 0
+    deduped_claims = 0
+    existing_claims = {
+        (claim.source_id, claim.text): claim for claim in keep.claims.all()
+    }
+    for claim in list(duplicate.claims.all()):
+        key = (claim.source_id, claim.text)
+        existing = existing_claims.get(key)
+        if existing is not None:
+            if (
+                claim.status == Claim.STATUS_CONTESTED
+                and existing.status != Claim.STATUS_CONTESTED
+            ):
+                existing.status = Claim.STATUS_CONTESTED
+                existing.save(update_fields=["status"])
+            claim.delete()
+            deduped_claims += 1
+            continue
+        claim.page = keep
+        claim.save(update_fields=["page"])
+        existing_claims[key] = claim
+        moved_claims += 1
+
+    tags = sorted(set(keep.tags or []) | set(duplicate.tags or []))
+    aliases = list(keep.aliases or [])
+    for alias in [duplicate.title, *(duplicate.aliases or [])]:
+        cleaned = " ".join(str(alias).split()).strip()
+        if (
+            cleaned
+            and cleaned.lower() != keep.title.lower()
+            and cleaned not in aliases
+        ):
+            aliases.append(cleaned[:200])
+    keep.tags = tags
+    keep.aliases = aliases
+
+    rewritten_links = 0
+
+    for link in list(
+        WikiLink.objects.filter(to_page=duplicate).select_related("from_page")
+    ):
+        source_page = link.from_page
+        if source_page.pk in {keep.pk, duplicate.pk}:
+            continue
+        if WikiLink.objects.filter(
+            from_page=source_page, to_title=keep.title
+        ).exists():
+            link.delete()
+        else:
+            link.to_page = keep
+            link.to_title = keep.title
+            link.save(update_fields=["to_page", "to_title"])
+        rewritten_links += 1
+
+    for link in list(WikiLink.objects.filter(from_page=duplicate)):
+        if link.to_page_id in {keep.pk, duplicate.pk}:
+            link.delete()
+            continue
+        existing = WikiLink.objects.filter(
+            from_page=keep, to_title=link.to_title
+        ).first()
+        if existing is not None:
+            if existing.to_page_id is None and link.to_page_id is not None:
+                existing.to_page = link.to_page
+                existing.save(update_fields=["to_page"])
+            link.delete()
+            rewritten_links += 1
+            continue
+        link.from_page = keep
+        link.save(update_fields=["from_page"])
+        rewritten_links += 1
+
+    WikiLink.objects.filter(from_page=keep, to_page=duplicate).delete()
+    WikiLink.objects.filter(from_page=keep, to_title=duplicate.title).delete()
+    WikiLink.objects.filter(from_page=duplicate).delete()
+
+    duplicate_id = duplicate.pk
+    duplicate_slug = duplicate.slug
+    duplicate_title = duplicate.title
+    duplicate_path = page_path(duplicate)
+
+    keep.save()
+
+    duplicate.delete()
+
+    for link in WikiLink.objects.filter(to_page__isnull=True):
+        resolved = find_existing_page(link.to_title)
+        if (
+            resolved is not None
+            and resolved.pk == keep.pk
+            and resolved.pk != link.from_page_id
+        ):
+            link.to_page = resolved
+            link.save(update_fields=["to_page"])
+            rewritten_links += 1
+
+    revision = record_revision(keep, f"merged:{duplicate_slug}"[:200])
+    log_entry(
+        "page_merged",
+        f"Merged {duplicate_title} into {keep.title}",
+        detail=(
+            f"Moved {moved_claims} claim(s), deduped {deduped_claims} claim(s), "
+            f"rewrote {rewritten_links} link(s), merged tags and aliases."
+        ),
+        files=[page_path(keep), duplicate_path],
+    )
+    broadcast_brain(
+        "brain.page_merged",
+        {"keep_slug": keep.slug, "duplicate_slug": duplicate_slug},
+    )
+    return {
+        "keep": serialize_page_ref(keep),
+        "duplicate": {
+            "id": duplicate_id,
+            "slug": duplicate_slug,
+            "title": duplicate_title,
+        },
+        "moved_claims": moved_claims,
+        "deduped_claims": deduped_claims,
+        "rewritten_links": rewritten_links,
+        "tags": keep.tags,
+        "aliases": keep.aliases,
+        "revision_id": revision.id,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Revision + log helpers
 # ---------------------------------------------------------------------------
@@ -740,15 +876,25 @@ def run_lint() -> dict:
 
         contested = [claim for claim in claims if claim.status == Claim.STATUS_CONTESTED]
         if contested:
-            findings.append(
-                _finding(
-                    "contested_page",
-                    "warn",
-                    f"\"{page.title}\" has {len(contested)} contested claim(s) from different sources.",
-                    "Compare the cited raw sources and keep the stronger claim, or mark the disagreement on the page.",
-                    page,
-                )
+            finding = _finding(
+                "contested_page",
+                "warn",
+                f"\"{page.title}\" has {len(contested)} contested claim(s) from different sources.",
+                "Compare the cited raw sources and keep the stronger claim, or mark the disagreement on the page.",
+                page,
             )
+            finding["claims"] = [
+                {
+                    "claim_id": claim.id,
+                    "text": claim.text,
+                    "source_id": claim.source_id,
+                    "source_slug": claim.source.slug,
+                    "page_id": page.id,
+                    "page_title": page.title,
+                }
+                for claim in contested
+            ]
+            findings.append(finding)
 
         if not claims:
             findings.append(
@@ -811,15 +957,19 @@ def run_lint() -> dict:
         if not key:
             continue
         if key in seen_titles:
-            findings.append(
-                _finding(
-                    "duplicate_page",
-                    "warn",
-                    f"\"{page.title}\" duplicates \"{seen_titles[key].title}\".",
-                    "Merge them into one page before the graph splits in two.",
-                    page,
-                )
+            keep_page = seen_titles[key]
+            finding = _finding(
+                "duplicate_page",
+                "warn",
+                f"\"{page.title}\" duplicates \"{keep_page.title}\".",
+                "Merge them into one page before the graph splits in two.",
+                page,
             )
+            finding["keep_page_id"] = keep_page.id
+            finding["keep_page_title"] = keep_page.title
+            finding["duplicate_page_id"] = page.id
+            finding["duplicate_page_title"] = page.title
+            findings.append(finding)
         else:
             seen_titles[key] = page
 

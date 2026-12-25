@@ -162,6 +162,17 @@ def test_conflicting_sources_mark_claims_contested(db):
     assert lint.status_code == 200
     kinds = {item["kind"] for item in lint.data["items"]}
     assert "contested_page" in kinds
+    contested_findings = [
+        item for item in lint.data["items"] if item["kind"] == "contested_page"
+    ]
+    assert contested_findings
+    citations = contested_findings[0]["claims"]
+    assert len(citations) == 2
+    assert {citation["source_slug"] for citation in citations} == {
+        "redis-speed-report",
+        "redis-rebuttal",
+    }
+    assert all(citation["page_id"] == page.id for citation in citations)
 
     ask = client.post(
         "/api/brain/ask/", {"question": "Is Redis a fast in-memory store?"}, format="json"

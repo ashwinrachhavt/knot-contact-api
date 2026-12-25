@@ -8,6 +8,10 @@ import { AskPanel } from "@/components/brain/ask-panel";
 import { LintPanel } from "@/components/brain/lint-panel";
 import { NewsletterPanel } from "@/components/brain/newsletter-panel";
 import { VaultPanel } from "@/components/brain/vault-panel";
+import {
+  SourceReader,
+  type SourceReaderTarget,
+} from "@/components/brain/source-reader";
 import { Button } from "@/components/ui/button";
 
 type BrainTab = "ingest" | "ask" | "lint" | "inbox" | "vault";
@@ -25,10 +29,15 @@ export function BrainApp() {
   useBrainWS(queryClient);
   const [tab, setTab] = useState<BrainTab>("ingest");
   const [selectedPageId, setSelectedPageId] = useState<number | undefined>();
+  const [readerTarget, setReaderTarget] = useState<SourceReaderTarget | null>(null);
 
   const openPage = (pageId: number) => {
     setSelectedPageId(pageId);
     setTab("vault");
+  };
+
+  const openSource = (target: SourceReaderTarget) => {
+    setReaderTarget(target);
   };
 
   return (
@@ -57,11 +66,26 @@ export function BrainApp() {
         ))}
       </div>
       {tab === "ingest" && <IngestPanel onOpenPage={openPage} />}
-      {tab === "ask" && <AskPanel onOpenPage={openPage} />}
-      {tab === "lint" && <LintPanel onOpenPage={openPage} />}
-      {tab === "inbox" && <NewsletterPanel />}
+      {tab === "ask" && <AskPanel onOpenPage={openPage} onOpenSource={openSource} />}
+      {tab === "lint" && <LintPanel onOpenPage={openPage} onOpenSource={openSource} />}
+      {tab === "inbox" && <NewsletterPanel onOpenPage={openPage} />}
       {tab === "vault" && (
-        <VaultPanel selectedPageId={selectedPageId} onSelectPage={setSelectedPageId} />
+        <VaultPanel
+          selectedPageId={selectedPageId}
+          onSelectPage={setSelectedPageId}
+          onOpenSource={openSource}
+        />
+      )}
+      {readerTarget && (
+        <SourceReader
+          key={`${readerTarget.sourceId}-${readerTarget.highlight ?? ""}`}
+          target={readerTarget}
+          onClose={() => setReaderTarget(null)}
+          onOpenPage={(pageId) => {
+            setReaderTarget(null);
+            openPage(pageId);
+          }}
+        />
       )}
     </div>
   );

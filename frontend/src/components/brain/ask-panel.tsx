@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { BrainApi } from "@/lib/api/brain";
 import { errorDetail } from "@/components/brain/helpers";
+import type { SourceReaderTarget } from "@/components/brain/source-reader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -12,9 +13,10 @@ import { Textarea } from "@/components/ui/textarea";
 
 interface AskPanelProps {
   onOpenPage: (pageId: number) => void;
+  onOpenSource: (target: SourceReaderTarget) => void;
 }
 
-export function AskPanel({ onOpenPage }: AskPanelProps) {
+export function AskPanel({ onOpenPage, onOpenSource }: AskPanelProps) {
   const [question, setQuestion] = useState("");
 
   const ask = useMutation({
@@ -93,15 +95,31 @@ export function AskPanel({ onOpenPage }: AskPanelProps) {
                     source: raw/{citation.source_slug} · page: {citation.page_title}
                     {citation.status === "contested" ? " · contested" : ""}
                   </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="mt-2"
-                    onClick={() => onOpenPage(citation.page_id)}
-                  >
-                    Open {citation.page_title}
-                  </Button>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        onOpenSource({
+                          sourceId: citation.source_id,
+                          highlight: citation.claim,
+                          pageId: citation.page_id,
+                          pageTitle: citation.page_title,
+                        })
+                      }
+                    >
+                      Read source raw/{citation.source_slug}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onOpenPage(citation.page_id)}
+                    >
+                      Open {citation.page_title}
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
