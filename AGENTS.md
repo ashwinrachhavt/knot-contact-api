@@ -793,3 +793,16 @@ This repo includes a lightweight **agentic workflow** to speed up development an
 * E2E tests with Playwright
 * Swap SQLite to Postgres; keep Channels/DRF unchanged
 * Add retries/backoff in WS hook & show a toast on re-connect
+
+---
+
+## 15) Second Brain & Newsletter Inbox (`brain` app)
+
+A separate Django app `brain` implements the LLM Wiki / Hermes second brain using the same patterns as the Contacts app: DRF ViewSets + serializers, immutable version snapshots (`WikiRevision` mirrors `ContactVersion`), shared realtime broadcasts (`core.realtime.broadcast`, `ws/brain/`, group `brain`) and React Query invalidation through `useBrainWS`.
+
+* Models: `Source` (raw, read-only), `WikiPage`, `Claim` (provenance to `Source`), `WikiLink` (reciprocal `[[wikilinks]]`), `WikiRevision`, `LogEntry`, `NewsletterItem`.
+* Services (`brain/services.py`): deterministic `ingest_source`, `ask_question`, `run_lint`, `build_graph`, `build_index`, `build_vault_zip` (Obsidian markdown export).
+* Newsletters (`brain/newsletters.py`, `brain/composio_client.py`): Composio REST v3.1 `tools/execute/GMAIL_FETCH_EMAILS` with `x-api-key` from `COMPOSIO_API_KEY`; candidates are recorded into `raw/` + wiki via the ingest engine (`POST /api/brain/newsletters/{id}/record/`).
+* Curation rules (`NewsletterRule`, `/api/brain/newsletter-rules/`): sender and keyword rules (`record`/`dismiss`) applied to candidates automatically inside `sync_newsletters_from_composio` via `apply_rules` (sender rules before keyword rules, oldest first).
+* Guardrails: raw sources stay immutable, lint proposes fixes without mutating pages, every action appends a `LogEntry`, and every mutation broadcasts a `brain.*` event.
+* Tests: `backend/brain/tests/test_brain_api.py` (Composio is mocked via `monkeypatch` on `composio_client.httpx.post`).

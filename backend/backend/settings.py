@@ -18,6 +18,7 @@ INSTALLED_APPS = [
     "channels",
     "corsheaders",
     "core",
+    "brain",
 ]
 
 MIDDLEWARE = [

@@ -1,7 +1,5 @@
 import time
 
-from asgiref.sync import async_to_sync
-from channels.layers import get_channel_layer
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status, viewsets
@@ -9,6 +7,7 @@ from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 
 from .models import Contact, ContactVersion
+from .realtime import CONTACTS_GROUP, broadcast
 from .serializers import ContactSerializer, ContactVersionSerializer
 
 
@@ -55,21 +54,7 @@ class ContactViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def _broadcast(self, event_type: str, payload: dict):
-        channel_layer = get_channel_layer()
-        if not channel_layer:
-            return
-
-        try:
-            async_to_sync(channel_layer.group_send)(
-                "contacts",
-                {
-                    "type": "contacts.event",
-                    "event": {"type": event_type, "payload": payload},
-                },
-            )
-        except Exception:  # pragma: no cover - fallback when channel layer unavailable
-            # Avoid blowing up API responses if realtime layer is temporarily unavailable.
-            pass
+        broadcast(CONTACTS_GROUP, event_type, payload)
 
 
 @api_view(["POST"])
@@ -94,16 +79,5 @@ def external_update(request):
         edited_reason="external_update",
     )
     data = ContactSerializer(contact).data
-    channel_layer = get_channel_layer()
-    if channel_layer:
-        try:
-            async_to_sync(channel_layer.group_send)(
-                "contacts",
-                {
-                    "type": "contacts.event",
-                    "event": {"type": "contact.updated", "payload": data},
-                },
-            )
-        except Exception:  # pragma: no cover
-            pass
+    broadcast(CONTACTS_GROUP, "contact.updated", data)
     return Response(data, status=status.HTTP_200_OK)

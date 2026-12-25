@@ -1,4 +1,4 @@
-import { api } from "./client";
+import { api, openSocket } from "./client";
 
 export type Contact = {
   id: number;
@@ -47,7 +47,4 @@ export const ContactsApi = {
     api.get<ContactHistoryEntry[]>(`/contacts/${id}/history/`).then((response) => response.data),
 };
 
-export const openContactsSocket = () => {
-  const base = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000";
-  return new WebSocket(`${base}/ws/contacts/`);
-};
+export const openContactsSocket = () => openSocket("/ws/contacts/");

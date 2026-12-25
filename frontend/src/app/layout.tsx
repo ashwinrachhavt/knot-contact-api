@@ -4,8 +4,8 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 
 export const metadata: Metadata = {
-  title: "Contacts",
-  description: "Contacts management with real-time updates and history",
+  title: "Second Brain & Contacts",
+  description: "LLM Wiki second brain with newsletter capture, realtime contacts and history",
 };
 
 export default function RootLayout({

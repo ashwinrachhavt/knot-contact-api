@@ -22,3 +22,6 @@ class ContactsConsumer(AsyncJsonWebsocketConsumer):
 
     async def contacts_event(self, event):
         await self.send_json(event["event"])
+
+    async def group_event(self, event):
+        await self.send_json(event["event"])

@@ -58,6 +58,50 @@ knot-contact-api/
 - ✅ Validation tests
 - ✅ History tracking tests
 
+## Second Brain (LLM Wiki) & Newsletter Inbox
+
+The `brain` Django app adds a Hermes-style second brain on top of the existing patterns (DRF
+ViewSets, immutable version history, Channels broadcasts, React Query + WebSocket invalidation):
+
+- **Ingest** (`POST /api/brain/ingest/`) — stores the raw text once as `raw/<slug>.md` (sources are
+  read-only), returns the three main points, searches the index before creating pages, records
+  claims that each name their raw source, creates reciprocal `[[wikilinks]]`, writes a log entry
+  and broadcasts `brain.ingested`.
+- **Ask** (`POST /api/brain/ask/`) — searches claims/pages and answers only with cited claims;
+  reports a gap (and which topic to ingest) when the wiki cannot answer.
+- **Lint** (`POST /api/brain/lint/`) — read-only findings for broken links, orphan pages,
+  underlinked pages, one-way links, contested claims, stale pages and tags outside the schema.
+- **Vault** (`GET /api/brain/pages/`, `PATCH /api/brain/pages/{id}/`,
+  `GET /api/brain/pages/{id}/history/`, `GET /api/brain/graph/`, `GET /api/brain/index/`) — wiki
+  pages by folder (entities / concepts / comparisons) with revisions, backlinks and graph data.
+- **Obsidian export** (`GET /api/brain/export/`) — zip of plain markdown with YAML properties and
+  `[[wikilinks]]`.
+- **Newsletter inbox** (`/api/brain/newsletters/`) — capture newsletters from Gmail through
+  Composio (`POST /api/brain/newsletters/fetch/`, REST v3.1 `tools/execute/GMAIL_FETCH_EMAILS`),
+  then record each good issue into the wiki (`POST /api/brain/newsletters/{id}/record/`) or dismiss
+  it. Issues can also be pasted in manually with `record: true`.
+- **Curation rules** (`/api/brain/newsletter-rules/`) — per-sender and keyword rules with a
+  `record` or `dismiss` action, applied automatically to newsletter candidates right after a
+  Composio fetch (sender rules take precedence over keyword rules; the oldest match wins).
+- **Realtime** — `ws://<backend>/ws/brain/` broadcasts `brain.*` events to invalidate the UI.
+
+### Composio setup
+
+1. Create a Composio project API key at <https://platform.composio.dev>.
+2. Put `COMPOSIO_API_KEY` (and optionally `COMPOSIO_USER_ID`) in the backend environment — see
+   `.env.example`; `docker-compose.yml` passes both through.
+3. Connect the Gmail account in Composio's Connected Accounts.
+4. Use the **Newsletter inbox** tab (or `POST /api/brain/newsletters/fetch/`) to pull newsletters
+   and record the good ones. Without a key the endpoint returns 503 with setup instructions and the
+   manual paste form still works.
+
+### Brain tests
+
+```bash
+cd backend
+pytest brain/tests -v
+```
+
 ## Docker Setup
 
 ### Services
